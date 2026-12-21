@@ -230,9 +230,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(429, {"error": "Достигнут защитный лимит: не более 30 новых геокодирований в минуту. Повторите позже."})
                 return
             result = geocode(clinic["address"])
-            with CACHE_LOCK:
-                GEOCODE_CACHE[clinic_id] = result
-                save_cache()
+            # Кэшируем только успешно найденные координаты.
+            # Ошибки ключа, сетевые сбои и временные отказы API не должны
+            # сохраняться навсегда: иначе повторная попытка вернёт старую ошибку.
+            if result.get("found") is True:
+                with CACHE_LOCK:
+                    GEOCODE_CACHE[clinic_id] = result
+                    save_cache()
             self._json(200, result)
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             self._json(400, {"error": f"Некорректные входные данные: {exc}"})
@@ -256,3 +260,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

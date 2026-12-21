@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: dms-clinics-map
+    runtime: python
+    region: frankfurt
+    plan: starter
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "python server.py"
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: YANDEX_MAPS_JS_API_KEY
+        sync: false
+      - key: YANDEX_GEOCODER_API_KEY
+        sync: false
+      - key: SITE_USERNAME
+        sync: false
+      - key: SITE_PASSWORD
+        sync: false
+      - key: GEOCODE_CACHE_FILE
+        value: /var/data/geocode_cache.json
+    disk:
+      name: dms-clinics-cache
+      mountPath: /var/data
+      sizeGB: 1

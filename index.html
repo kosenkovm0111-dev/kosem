@@ -105,7 +105,7 @@ async function refreshServerLocations(){
       if(result?.found!==true||state.results.get(String(id))?.found)continue;
       state.results.set(String(id),result);
       const clinic=state.clinics.find(item=>item.id===String(id));
-      if(clinic){addMarker(clinic,result);added++;}
+      if(clinic){added++;}
     }
     if(added){
       persistResults();

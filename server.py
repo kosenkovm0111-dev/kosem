@@ -189,7 +189,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":
-            self._json(200, {"status": "ok"})
+            with CACHE_LOCK:
+                count = len(GEOCODE_CACHE)
+            self._json(200, {"status": "ok", "clinic_count": len(CLINICS), "geocoded_count": count})
             return
         if not self._require_auth():
             return
@@ -197,6 +199,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, (BASE_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif self.path == "/api/clinics":
             self._json(200, {"clinics": CLINICS, "count": len(CLINICS)})
+        elif self.path == "/api/locations":
+            with CACHE_LOCK:
+                results = dict(GEOCODE_CACHE)
+            self._json(200, {"results": results, "count": len(results)})
         elif self.path == "/api/config":
             self._json(200, {"maps_js_api_key": MAPS_JS_KEY, "geocoder_ready": bool(GEOCODER_KEY)})
         elif self.path == "/favicon.ico":

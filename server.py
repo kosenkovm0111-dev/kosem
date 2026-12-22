@@ -71,6 +71,47 @@ def load_cache() -> dict[str, dict[str, Any]]:
 GEOCODE_CACHE = load_cache()
 
 
+def reserve_geocoder_slot() -> int:
+    """Резервирует слот общего лимита: не более 25 запросов за 60 секунд."""
+    now = time.monotonic()
+    with RATE_LOCK:
+        while RATE_EVENTS and now - RATE_EVENTS[0] >= 60:
+            RATE_EVENTS.popleft()
+        if len(RATE_EVENTS) >= 25:
+            return max(1, int(60 - (now - RATE_EVENTS[0])) + 1)
+        RATE_EVENTS.append(now)
+        return 0
+
+
+def preload_geocode_cache() -> None:
+    """Постепенно заполняет серверный кэш координат без участия браузера."""
+    if not GEOCODER_KEY:
+        print("Предзагрузка координат пропущена: Geocoder key не настроен.", flush=True)
+        return
+    total = len(CLINICS)
+    for index, clinic in enumerate(CLINICS, start=1):
+        clinic_id = clinic["id"]
+        with CLINIC_LOCKS[clinic_id]:
+            with CACHE_LOCK:
+                cached = GEOCODE_CACHE.get(clinic_id)
+            if cached and cached.get("found") is True:
+                continue
+            while True:
+                retry_after = reserve_geocoder_slot()
+                if not retry_after:
+                    break
+                time.sleep(retry_after)
+            result = geocode(clinic["address"])
+            if result.get("found") is True:
+                with CACHE_LOCK:
+                    GEOCODE_CACHE[clinic_id] = result
+                    save_cache()
+                print(f"Предзагрузка координат: {index}/{total} — {clinic_id}", flush=True)
+            else:
+                print(f"Предзагрузка: адрес {clinic_id} не подтверждён: {result.get('reason', 'ошибка')}", flush=True)
+            time.sleep(2.5)
+
+
 def save_cache() -> None:
     """Атомарно сохраняет кэш геокодирования."""
     try:
@@ -179,14 +220,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _reserve_geocoder_slot(self) -> int:
         """Глобальный лимит экземпляра: не более 25 новых запросов за 60 секунд."""
-        now = time.monotonic()
-        with RATE_LOCK:
-            while RATE_EVENTS and now - RATE_EVENTS[0] >= 60:
-                RATE_EVENTS.popleft()
-            if len(RATE_EVENTS) >= 25:
-                return max(1, int(60 - (now - RATE_EVENTS[0])) + 1)
-            RATE_EVENTS.append(now)
-            return 0
+        return reserve_geocoder_slot()
 
     def do_HEAD(self) -> None:  # noqa: N802
         """Поддерживает HEAD-запросы балансировщика и внешних проверок."""
@@ -298,6 +332,8 @@ def main() -> None:
     if bool(SITE_USERNAME) != bool(SITE_PASSWORD):
         raise SystemExit("SITE_USERNAME и SITE_PASSWORD должны быть заданы вместе.")
     print(f"DMS Clinics Cloud: загружено {len(CLINICS)} адресов; порт {PORT}", flush=True)
+    if GEOCODER_KEY:
+        threading.Thread(target=preload_geocode_cache, name="geocode-preloader", daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 
 

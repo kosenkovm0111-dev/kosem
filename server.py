@@ -187,6 +187,35 @@ class Handler(BaseHTTPRequestHandler):
             events.append(now)
             return True
 
+    def do_HEAD(self) -> None:  # noqa: N802
+        """Поддерживает HEAD-запросы балансировщика и внешних проверок."""
+        if self.path == "/health":
+            body = json.dumps(
+                {"status": "ok", "clinic_count": len(CLINICS), "geocoded_count": len(GEOCODE_CACHE)},
+                ensure_ascii=False,
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            return
+        if not self._require_auth():
+            return
+        if self.path in ("/", "/index.html"):
+            body = (BASE_DIR / "index.html").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":
             with CACHE_LOCK:

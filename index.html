@@ -35,9 +35,24 @@ const $=id=>document.getElementById(id);
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function init(){try{const [clinicsResponse,configResponse,locationsResponse]=await Promise.all([fetch('/api/clinics'),fetch('/api/config'),fetch('/api/locations')]);if(!clinicsResponse.ok)throw new Error('HTTP '+clinicsResponse.status+' при загрузке списка');if(!configResponse.ok)throw new Error('HTTP '+configResponse.status+' при загрузке конфигурации');if(!locationsResponse.ok)throw new Error('HTTP '+locationsResponse.status+' при загрузке координат');const d=await clinicsResponse.json();const config=await configResponse.json();const locations=await locationsResponse.json();state.clinics=d.clinics;state.mapKey=config.maps_js_api_key||'';state.geoReady=Boolean(config.geocoder_ready);restoreResults();for(const [id,result] of Object.entries(locations.results||{})){if(result&&result.found===true)state.results.set(String(id),result);}persistResults();const orgs=[...new Set(state.clinics.map(x=>x.organization))].sort((a,b)=>a.localeCompare(b,'ru'));for(const o of orgs){const op=document.createElement('option');op.value=o;op.textContent=o;$('orgFilter').append(op)}renderList();updateStats();if(!state.mapKey)throw new Error('На сервере не задан ключ YANDEX_MAPS_JS_API_KEY');$('topStatus').textContent='Конфигурация получена; подключаем карту…';await connectMap();}catch(e){$('setupPanel').classList.remove('hidden');$('setupError').textContent=e.message;$('topStatus').textContent='Ошибка конфигурации сайта'}}
 function filtered(){const q=$('search').value.trim().toLocaleLowerCase('ru');const org=$('orgFilter').value;return state.clinics.filter(c=>(!org||c.organization===org)&&(!q||(c.organization+' '+c.address).toLocaleLowerCase('ru').includes(q)))}
-function renderList(){const list=$('clinicList');list.innerHTML='';const items=filtered();$('visibleCount').textContent=items.length;for(const c of items){const res=state.results.get(c.id);const el=document.createElement('div');el.className='clinic'+(state.selected===c.id?' active':'');el.innerHTML=`<strong>${escapeHtml(c.organization)}</strong><span>${escapeHtml(c.address)}</span><small>${res?.found?'● Координаты получены':res?'● Не найдено':'○ Ожидает геокодирования'}</small>`;el.addEventListener('click',()=>selectClinic(c.id));list.append(el)}}
+function renderList(){const list=$('clinicList');list.innerHTML='';const items=filtered();$('visibleCount').textContent=items.length;for(const c of items){const res=state.results.get(c.id);const el=document.createElement('div');el.className='clinic'+(state.selected===c.id?' active':'');el.innerHTML=`<strong>${escapeHtml(c.organization)}</strong><span>${escapeHtml(c.address)}</span><small>${res?.found?'● Координаты получены':res?'● Не найдено':'○ Ожидает геокодирования'}</small>`;el.addEventListener('click',()=>selectClinic(c.id));list.append(el)}syncMapMarkers()}
 function updateStats(){}
-function addMarker(c,r){if(!state.map||!window.ymaps3)return;const el=document.createElement('button');el.type='button';el.title=c.organization+' — '+c.address;el.setAttribute('aria-label','Информация: '+c.organization);el.style.cssText='width:24px;height:24px;border:3px solid white;border-radius:50%;background:#1674b8;box-shadow:0 2px 7px #172b4d88;cursor:pointer';el.addEventListener('click',()=>selectClinic(c.id));const marker=new ymaps3.YMapMarker({coordinates:[r.longitude,r.latitude]},el);state.map.addChild(marker);state.markers.set(c.id,marker)}
+function addMarker(c,r){if(!state.map||!window.ymaps3||state.markers.has(c.id))return;const el=document.createElement('button');el.type='button';el.title=c.organization+' — '+c.address;el.setAttribute('aria-label','Информация: '+c.organization);el.style.cssText='width:24px;height:24px;border:3px solid white;border-radius:50%;background:#1674b8;box-shadow:0 2px 7px #172b4d88;cursor:pointer';el.addEventListener('click',()=>selectClinic(c.id));const marker=new ymaps3.YMapMarker({coordinates:[r.longitude,r.latitude]},el);state.map.addChild(marker);state.markers.set(c.id,marker)}
+function syncMapMarkers(){
+  if(!state.map)return;
+  const visibleIds=new Set(filtered().map(c=>c.id));
+  for(const [id,marker] of [...state.markers.entries()]){
+    if(!visibleIds.has(id)){
+      try{state.map.removeChild(marker)}catch{}
+      state.markers.delete(id);
+    }
+  }
+  for(const c of state.clinics){
+    if(!visibleIds.has(c.id)||state.markers.has(c.id))continue;
+    const result=state.results.get(c.id);
+    if(result?.found)addMarker(c,result);
+  }
+}
 function removeMarkers(){for(const marker of state.markers.values()){try{state.map.removeChild(marker)}catch{}}state.markers.clear()}
 async function loadYandexMaps(mapKey){
   // Загружаем API только после ввода ключа: не делаем заведомо ошибочный запрос с placeholder.
@@ -71,7 +86,7 @@ async function connectMap(){
     $('setupPanel').classList.add('hidden');
     $('mapMessage').textContent=state.geoReady?'Карта подключена. Загружаем координаты клиник.':'Карта подключена. Геокодирование временно недоступно.';
     $('topStatus').textContent=state.geoReady?'Яндекс Карты подключены':'Карта подключена · без геокодера';
-    for(const c of state.clinics){const r=state.results.get(c.id);if(r?.found)addMarker(c,r);}
+    syncMapMarkers();
     startLocationPolling();
   }catch(e){
     $('setupError').textContent=e?.message||String(e);
@@ -95,6 +110,7 @@ async function refreshServerLocations(){
     if(added){
       persistResults();
       renderList();
+      syncMapMarkers();
       $('mapMessage').textContent='Загружено точек на карте: '+[...state.results.values()].filter(item=>item.found).length+' из '+state.clinics.length;
     }
     if(payload.count>=state.clinics.length){

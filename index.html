@@ -40,15 +40,9 @@ function updateStats(){}
 function addMarker(c,r){if(!state.map||!window.ymaps3||state.markers.has(c.id))return;const el=document.createElement('button');el.type='button';el.title=c.organization+' — '+c.address;el.setAttribute('aria-label','Информация: '+c.organization);el.style.cssText='width:24px;height:24px;border:3px solid white;border-radius:50%;background:#1674b8;box-shadow:0 2px 7px #172b4d88;cursor:pointer';el.addEventListener('click',()=>selectClinic(c.id));const marker=new ymaps3.YMapMarker({coordinates:[r.longitude,r.latitude]},el);state.map.addChild(marker);state.markers.set(c.id,marker)}
 function syncMapMarkers(){
   if(!state.map)return;
-  const visibleIds=new Set(filtered().map(c=>c.id));
-  for(const [id,marker] of [...state.markers.entries()]){
-    if(!visibleIds.has(id)){
-      try{state.map.removeChild(marker)}catch{}
-      state.markers.delete(id);
-    }
-  }
-  for(const c of state.clinics){
-    if(!visibleIds.has(c.id)||state.markers.has(c.id))continue;
+  // Надёжно пересоздаём набор маркеров по текущему поиску и выбранной организации.
+  removeMarkers();
+  for(const c of filtered()){
     const result=state.results.get(c.id);
     if(result?.found)addMarker(c,result);
   }

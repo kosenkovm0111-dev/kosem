@@ -115,7 +115,7 @@ function selectClinic(id){
   $('popupAddress').textContent=c.address;
   $('popupExtra').textContent=r?.found?('Адрес по геокодеру: '+(r.formatted||c.address)+' · Точность: '+(r.precision||'не указана')):(r?.reason||'Координаты ещё не получены');
   $('popupYandex').href=buildYandexPointUrl(c,r);
-  $('popupYandex').textContent=r?.found?'Открыть точку в Яндекс Картах':'Найти адрес в Яндекс Картах';
+  $('popupYandex').textContent=r?.found?'Открыть в Яндекс Картах':'Найти адрес в Яндекс Картах';
   $('popupRoute').href=r?.found
     ? `https://yandex.ru/maps/?rtext=~${encodeURIComponent(`${r.latitude},${r.longitude}`)}&rtt=auto`
     : `https://yandex.ru/maps/?text=${encodeURIComponent(c.organization+' '+c.address)}`;

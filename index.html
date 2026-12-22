@@ -72,12 +72,41 @@ async function connectMap(){
     $('mapMessage').textContent=state.geoReady?'Карта подключена. Загружаем координаты клиник.':'Карта подключена. Геокодирование временно недоступно.';
     $('topStatus').textContent=state.geoReady?'Яндекс Карты подключены':'Карта подключена · без геокодера';
     for(const c of state.clinics){const r=state.results.get(c.id);if(r?.found)addMarker(c,r);}
-    await geocodeAll(false);
+    startLocationPolling();
   }catch(e){
     $('setupError').textContent=e?.message||String(e);
     $('connectBtn').disabled=false;$('connectBtn').textContent='Подключить карту';
     $('topStatus').textContent='Ошибка подключения карты';
   }
+}
+let locationPollTimer=null;
+async function refreshServerLocations(){
+  try{
+    const response=await fetch('/api/locations',{cache:'no-store'});
+    if(!response.ok)return;
+    const payload=await response.json();
+    let added=0;
+    for(const [id,result] of Object.entries(payload.results||{})){
+      if(result?.found!==true||state.results.get(String(id))?.found)continue;
+      state.results.set(String(id),result);
+      const clinic=state.clinics.find(item=>item.id===String(id));
+      if(clinic){addMarker(clinic,result);added++;}
+    }
+    if(added){
+      persistResults();
+      renderList();
+      $('mapMessage').textContent='Загружено точек на карте: '+[...state.results.values()].filter(item=>item.found).length+' из '+state.clinics.length;
+    }
+    if(payload.count>=state.clinics.length){
+      $('mapMessage').textContent='Все '+state.clinics.length+' точек клиник загружены на карту.';
+      if(locationPollTimer){clearInterval(locationPollTimer);locationPollTimer=null;}
+    }
+  }catch(error){console.warn('Не удалось обновить координаты:',error);}
+}
+function startLocationPolling(){
+  if(locationPollTimer)clearInterval(locationPollTimer);
+  refreshServerLocations();
+  locationPollTimer=setInterval(refreshServerLocations,4000);
 }
 async function geocodeOne(c){
   for(let attempt=0;attempt<8;attempt++){

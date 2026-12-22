@@ -52,6 +52,8 @@ CLINIC_BY_ID = {clinic["id"]: clinic for clinic in CLINICS}
 CACHE_LOCK = threading.Lock()
 RATE_LOCK = threading.Lock()
 RATE_LIMITS: dict[str, deque[float]] = defaultdict(deque)
+# One lock per clinic prevents simultaneous visitors from spending duplicate geocoder requests.
+CLINIC_LOCKS = {clinic_id: threading.Lock() for clinic_id in CLINIC_BY_ID}
 
 
 def load_cache() -> dict[str, dict[str, Any]]:
@@ -190,8 +192,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:  # noqa: N802
         """Поддерживает HEAD-запросы балансировщика и внешних проверок."""
         if self.path == "/health":
+            with CACHE_LOCK:
+                geocoded_count = len(GEOCODE_CACHE)
             body = json.dumps(
-                {"status": "ok", "clinic_count": len(CLINICS), "geocoded_count": len(GEOCODE_CACHE)},
+                {"status": "ok", "clinic_count": len(CLINICS), "geocoded_count": geocoded_count},
                 ensure_ascii=False,
             ).encode("utf-8")
             self.send_response(200)
@@ -256,23 +260,24 @@ class Handler(BaseHTTPRequestHandler):
             if clinic is None:
                 self._json(400, {"error": "Неизвестный идентификатор клиники"})
                 return
-            with CACHE_LOCK:
-                cached = GEOCODE_CACHE.get(clinic_id)
-            if cached is not None:
-                self._json(200, cached)
-                return
-            if not self._rate_allowed():
-                self._json(429, {"error": "Достигнут защитный лимит: не более 30 новых геокодирований в минуту. Повторите позже."})
-                return
-            result = geocode(clinic["address"])
-            # Кэшируем только успешно найденные координаты.
-            # Ошибки ключа, сетевые сбои и временные отказы API не должны
-            # сохраняться навсегда: иначе повторная попытка вернёт старую ошибку.
-            if result.get("found") is True:
+            # Serialize requests for the same clinic: a second visitor waits for
+            # the first lookup and then reuses its confirmed result from cache.
+            with CLINIC_LOCKS[clinic_id]:
                 with CACHE_LOCK:
-                    GEOCODE_CACHE[clinic_id] = result
-                    save_cache()
-            self._json(200, result)
+                    cached = GEOCODE_CACHE.get(clinic_id)
+                if cached is not None and cached.get("found") is True:
+                    self._json(200, cached)
+                    return
+                if not self._rate_allowed():
+                    self._json(429, {"error": "Достигнут защитный лимит: не более 30 новых геокодирований в минуту. Повторите позже."})
+                    return
+                result = geocode(clinic["address"])
+                # Persist only confirmed coordinates. Transient errors remain retryable.
+                if result.get("found") is True:
+                    with CACHE_LOCK:
+                        GEOCODE_CACHE[clinic_id] = result
+                        save_cache()
+                self._json(200, result)
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             self._json(400, {"error": f"Некорректные входные данные: {exc}"})
         except (BrokenPipeError, ConnectionResetError):

@@ -79,8 +79,22 @@ async function connectMap(){
     $('topStatus').textContent='Ошибка подключения карты';
   }
 }
-async function geocodeOne(c){const response=await fetch('/api/geocode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Ошибка сервера геокодирования');return data}
-async function geocodeAll(onlyErrors){if(state.running)return;if(!state.geoReady){$('setupError').textContent='Секретный ключ Геокодера не настроен на сервере.';return}state.running=true;$('startBtn').disabled=true;$('retryBtn').disabled=true;const queue=state.clinics.filter(c=>onlyErrors?(state.results.has(c.id)&&!state.results.get(c.id).found):!state.results.has(c.id));$('mapMessage').textContent='Геокодирование: 0 из '+queue.length;for(let i=0;i<queue.length;i++){const c=queue[i];try{const r=await geocodeOne(c);state.results.set(c.id,r);persistResults();if(r.found)addMarker(c,r)}catch(e){state.results.set(c.id,{found:false,reason:e.message});persistResults()}updateStats();if(i%3===0)renderList();$('mapMessage').textContent=`Геокодирование: ${i+1} из ${queue.length}`;await new Promise(resolve=>setTimeout(resolve,2100))}state.running=false;$('startBtn').disabled=false;$('startBtn').textContent='Геокодирование завершено';renderList();updateStats();$('mapMessage').textContent=`Готово: ${[...state.results.values()].filter(x=>x.found).length} координат получено. Непроверенные адреса отображаются в списке.`;$('topStatus').textContent='Геокодирование завершено'}
+async function geocodeOne(c){
+  for(let attempt=0;attempt<8;attempt++){
+    const response=await fetch('/api/geocode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:c.id})});
+    const data=await response.json();
+    if(response.status===429){
+      const wait=Math.max(1,Number(data.retry_after)||5);
+      $('mapMessage').textContent='Лимит геокодирования. Продолжим автоматически через '+wait+' с.';
+      await new Promise(resolve=>setTimeout(resolve,wait*1000));
+      continue;
+    }
+    if(!response.ok)throw new Error(data.error||'Ошибка сервера геокодирования');
+    return data;
+  }
+  throw new Error('Слишком много ограничений частоты. Повторите позже.');
+}
+async function geocodeAll(onlyErrors){if(state.running)return;if(!state.geoReady){$('setupError').textContent='Секретный ключ Геокодера не настроен на сервере.';return}state.running=true;$('startBtn').disabled=true;$('retryBtn').disabled=true;const queue=state.clinics.filter(c=>onlyErrors?(state.results.has(c.id)&&!state.results.get(c.id).found):!state.results.has(c.id));$('mapMessage').textContent='Геокодирование: 0 из '+queue.length;for(let i=0;i<queue.length;i++){const c=queue[i];try{const r=await geocodeOne(c);state.results.set(c.id,r);persistResults();if(r.found)addMarker(c,r)}catch(e){state.results.set(c.id,{found:false,reason:e.message});persistResults()}updateStats();if(i%3===0)renderList();$('mapMessage').textContent=`Геокодирование: ${i+1} из ${queue.length}`;await new Promise(resolve=>setTimeout(resolve,2500))}state.running=false;$('startBtn').disabled=false;$('startBtn').textContent='Геокодирование завершено';renderList();updateStats();$('mapMessage').textContent=`Готово: ${[...state.results.values()].filter(x=>x.found).length} координат получено. Непроверенные адреса отображаются в списке.`;$('topStatus').textContent='Геокодирование завершено'}
 function buildYandexPointUrl(clinic, result){
   // При наличии координат открываем конкретную точку; до геокодирования — поиск по адресу.
   if(result?.found && Number.isFinite(Number(result.latitude)) && Number.isFinite(Number(result.longitude))){

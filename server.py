@@ -51,7 +51,7 @@ CLINICS = load_clinics()
 CLINIC_BY_ID = {clinic["id"]: clinic for clinic in CLINICS}
 CACHE_LOCK = threading.Lock()
 RATE_LOCK = threading.Lock()
-RATE_LIMITS: dict[str, deque[float]] = defaultdict(deque)
+RATE_EVENTS: deque[float] = deque()
 # One lock per clinic prevents simultaneous visitors from spending duplicate geocoder requests.
 CLINIC_LOCKS = {clinic_id: threading.Lock() for clinic_id in CLINIC_BY_ID}
 
@@ -177,17 +177,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         return False
 
-    def _rate_allowed(self) -> bool:
+    def _reserve_geocoder_slot(self) -> int:
+        """Глобальный лимит экземпляра: не более 25 новых запросов за 60 секунд."""
         now = time.monotonic()
-        client = self.client_address[0]
         with RATE_LOCK:
-            events = RATE_LIMITS[client]
-            while events and now - events[0] > 60:
-                events.popleft()
-            if len(events) >= 30:
-                return False
-            events.append(now)
-            return True
+            while RATE_EVENTS and now - RATE_EVENTS[0] >= 60:
+                RATE_EVENTS.popleft()
+            if len(RATE_EVENTS) >= 25:
+                return max(1, int(60 - (now - RATE_EVENTS[0])) + 1)
+            RATE_EVENTS.append(now)
+            return 0
 
     def do_HEAD(self) -> None:  # noqa: N802
         """Поддерживает HEAD-запросы балансировщика и внешних проверок."""
@@ -268,8 +267,12 @@ class Handler(BaseHTTPRequestHandler):
                 if cached is not None and cached.get("found") is True:
                     self._json(200, cached)
                     return
-                if not self._rate_allowed():
-                    self._json(429, {"error": "Достигнут защитный лимит: не более 30 новых геокодирований в минуту. Повторите позже."})
+                retry_after = self._reserve_geocoder_slot()
+                if retry_after:
+                    self._json(429, {
+                        "error": "Достигнут общий лимит геокодирования. Запрос будет автоматически повторён.",
+                        "retry_after": retry_after,
+                    })
                     return
                 result = geocode(clinic["address"])
                 # Persist only confirmed coordinates. Transient errors remain retryable.

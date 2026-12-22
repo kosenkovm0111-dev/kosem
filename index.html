@@ -22,7 +22,7 @@
 
 </section><div class="list-head"><span>МЕДИЦИНСКИЕ ОРГАНИЗАЦИИ</span><span id="visibleCount">134</span></div><div class="list" id="clinicList"></div></aside>
 <section class="mapwrap"><div id="map" class="map"></div><div class="mapmessage" id="mapMessage">Загружаем интерактивную карту Москвы…</div>
-<div class="clinic-popup" id="clinicPopup" role="dialog" aria-live="polite"><div class="clinic-popup-head"><div><h3 id="popupName"></h3><p id="popupAddress"></p><p id="popupExtra"></p></div><button class="popup-close" id="popupClose" aria-label="Закрыть">×</button></div><div class="popup-actions"><a id="popupYandex" target="_blank" rel="noopener">Открыть в Яндекс Картах</a></div></div>
+<div class="clinic-popup" id="clinicPopup" role="dialog" aria-live="polite"><div class="clinic-popup-head"><div><h3 id="popupName"></h3><p id="popupAddress"></p></div><button class="popup-close" id="popupClose" aria-label="Закрыть">×</button></div><div class="popup-actions"><a id="popupYandex" target="_blank" rel="noopener">Открыть в Яндекс Картах</a></div></div>
 <div class="panel hidden" id="setupPanel"><div class="panel-head"><h3>Подключение Яндекс Карт</h3><button class="panel-close" id="setupClose" type="button" aria-label="Закрыть окно">×</button></div><p>Карта подключается автоматически. Ключ JavaScript API передаётся браузеру, а секретный ключ Геокодера хранится только на сервере.</p><button class="btn full" id="connectBtn">Повторить подключение карты</button><p class="hint">При ошибке проверьте настройки ключей в облачном сервисе.</p><p id="setupError" class="error"></p></div>
 </section>
 </main>
@@ -142,7 +142,7 @@ function selectClinic(id){
   renderList();
   $('popupName').textContent=c.organization;
   $('popupAddress').textContent=c.address;
-  $('popupExtra').textContent=r?.found?('Адрес по геокодеру: '+(r.formatted||c.address)+' · Точность: '+(r.precision||'не указана')):(r?.reason||'Координаты ещё не получены');
+
   $('popupYandex').href=buildYandexPointUrl(c,r);
   $('popupYandex').textContent=r?.found?'Открыть в Яндекс Картах':'Найти адрес в Яндекс Картах';
   $('clinicPopup').classList.add('open');
